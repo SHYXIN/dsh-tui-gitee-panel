@@ -4,6 +4,7 @@
  * Declarative cordis inject（三面板统一准入模型）。fail-open。
  */
 
+import { execFile } from 'node:child_process';
 import Schema from '@deepseek-ai/schemastery';
 import { createPanel } from './panel.js';
 import { GiteeStore } from './store.js';
@@ -33,6 +34,9 @@ export function apply(ctx: any, config: any): void {
   const store = new GiteeStore(config ?? {});
   const deps = {
     store,
+    openUrl: (url: string) => {
+      execFile('cmd', ['/c', 'start', '', url], { windowsHide: true, timeout: 10_000 }, () => undefined);
+    },
     refresh: () => {
       void store.refresh();
     },
