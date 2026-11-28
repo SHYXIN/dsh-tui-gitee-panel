@@ -1,0 +1,54 @@
+{
+  "name": "dsh-tui-gitee-panel",
+  "version": "0.1.0",
+  "description": "Gitee Issue/PR side panel for dsh-TUI. Powered by Gitee API v5 with GITEE_TOKEN from the user environment - v0 scaffold pending token setup.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SHYXIN/dsh-tui-gitee-panel.git"
+  },
+  "type": "module",
+  "main": "lib/types/index.js",
+  "types": "./lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "import": "./lib/types/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "dsh-plugin.json",
+    "DESIGN.md"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "engines": {
+    "node": "^22.19 || >=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check:manifest": "node scripts/check-manifest.mjs"
+  },
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.18.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1 || 4.0.5-alpha.2"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1",
+    "@types/node": "^22.0.0",
+    "typescript": "^6.0.3"
+  }
+}

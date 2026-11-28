@@ -1,0 +1,8 @@
+# Gitee Issue/PR panel for dsh-tui.
+#
+# v0 scaffold: 面板显示接入引导（GITEE_TOKEN 创建与回填）。
+# 认证：面板从 Windows 用户级环境变量导入 GITEE_TOKEN，token 不进 config。
+#
+- insert:
+    - id: gitee-panel
+      name: 'dsh-tui-gitee-panel'
