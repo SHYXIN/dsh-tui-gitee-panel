@@ -1,31 +1,48 @@
 /**
- * Gitee store — v0 接入状态探测（token 存在性 + API 有效性 + 工作区 remote）。
- * v1 取数（Issue/PR 收件箱）按 DESIGN.md 在令牌就绪后实现。
+ * Gitee store — 三段数据源（Issue / PR / 仓库速览），R-only 手动刷新
+ * （gh-panel 同哲学）。单段失败不吞其它段。
  */
 
-import { detectRemote, giteeToken, giteeTokenValid } from './gitee.js';
+import {
+  detectGiteeRemote, fetchRepoIssues, fetchRepoPulls, fetchRepos, fetchUserInfo, giteeTokenValid,
+  type GiteeIssue, type GiteePull, type GiteeRepo,
+} from './gitee.js';
+
+export interface FoldState {
+  issue: boolean;
+  pr: boolean;
+  repo: boolean;
+}
 
 export interface Snapshot {
-  /** GITEE_TOKEN 是否已设置 */
-  tokenSet: boolean;
-  /** token 是否通过 API 有效性验证（null = 未验证） */
-  tokenOk: boolean | null;
-  /** 工作区 remote 的 Gitee 识别（host + path） */
-  remote: { host: string; path: string } | null;
-  lastError: string | null;
+  username: string | null;
+  repos: GiteeRepo[];
+  pulls: GiteePull[];
+  issues: GiteeIssue[];
+  fold: FoldState;
+  lastUpdated: string | null;
+  loading: boolean;
+  error: string | null;
+}
+
+export interface StoreConfig {
+  project?: unknown;
+  limit?: unknown;
 }
 
 const EMPTY: Snapshot = {
-  tokenSet: false, tokenOk: null, remote: null, lastError: null,
+  username: null, repos: [], pulls: [], issues: [],
+  fold: { issue: false, pr: false, repo: false },
+  lastUpdated: null, loading: false, error: null,
 };
 
 export class GiteeStore {
   snapshot: Snapshot = { ...EMPTY };
   private listeners = new Set<() => void>();
   private inflight = false;
-  private config: { project?: unknown };
+  private config: StoreConfig;
 
-  constructor(config: { project?: unknown }) {
+  constructor(config: StoreConfig) {
     this.config = config ?? {};
   }
 
@@ -47,35 +64,83 @@ export class GiteeStore {
     this.listeners.forEach(l => l());
   }
 
+  toggleFold(key: keyof FoldState): void {
+    const fold = { ...this.snapshot.fold, [key]: !this.snapshot.fold[key] };
+    this.set({ fold });
+    void import('./state.js').then(({ saveState }) => saveState({ fold }));
+  }
+
+  collapseAll(): void {
+    const fold = { issue: true, pr: true, repo: true };
+    this.set({ fold });
+    void import('./state.js').then(({ saveState }) => saveState({ fold }));
+  }
+
+  expandAll(): void {
+    const fold = { issue: false, pr: false, repo: false };
+    this.set({ fold });
+    void import('./state.js').then(({ saveState }) => saveState({ fold }));
+  }
+
   async refresh(): Promise<void> {
     if (this.inflight) return;
     this.inflight = true;
+    this.set({ loading: true, error: null });
+    const errors: string[] = [];
     try {
-      const token = await giteeToken();
-      const tokenSet = Boolean(token);
-      const tokenOk = tokenSet ? await giteeTokenValid() : null;
-      // 工作区 remote 里的 gitee.com 识别
-      let remote: Snapshot['remote'] = null;
-      try {
-        const { execFileSync } = await import('node:child_process');
-        const out = execFileSync('git', ['remote', '-v'], {
-          cwd: process.cwd(), timeout: 5_000, windowsHide: true,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }).toString();
-        for (const line of out.split('\n')) {
-          const m = line.match(/gitee\.com[/:]([^\s]+?)(?:\.git)?\s/);
-          if (m) {
-            const path = m[1];
-            remote = { host: 'gitee.com', path: path.includes('/') ? path : `${'?'}/${path}` };
-            break;
-          }
-        }
-      } catch {
-        // 无 remote 也是合法状态
+      if (!(await giteeTokenValid())) {
+        this.set({
+          loading: false,
+          error: 'GITEE_TOKEN 未设置或无效 — gitee.com → 设置 → 私人令牌（勾 projects/issues）',
+          lastUpdated: new Date().toISOString(),
+        });
+        return;
       }
-      this.set({ tokenSet, tokenOk, remote, lastError: null });
+
+      const limit = typeof this.config.limit === 'number' ? this.config.limit : 20;
+      const [user, repos] = await Promise.all([
+        import('./gitee.js').then(m => m.fetchUserInfo()),
+        fetchRepos(20).catch(e => {
+          errors.push(`仓库列表失败：${e instanceof Error ? e.message : String(e)}`);
+          return [] as GiteeRepo[];
+        }),
+      ]);
+
+      // Issue / PR：只对有存货的仓库逐仓拉取（每仓一次调用，R-only 下无压力）
+      const issueRepos = repos.filter(r => r.openIssues > 0).slice(0, 10);
+      const issueLists = await Promise.allSettled(issueRepos.map(r => fetchRepoIssues(r.fullName)));
+      const issues: GiteeIssue[] = [];
+      let issueFailures = 0;
+      for (const result of issueLists) {
+        if (result.status === 'fulfilled') issues.push(...result.value);
+        else issueFailures += 1;
+      }
+
+      const pullRepos = repos.slice(0, 10);
+      const pullLists = await Promise.allSettled(pullRepos.map(r => fetchRepoPulls(r.fullName)));
+      const pulls: GiteePull[] = [];
+      let pullFailures = 0;
+      for (const result of pullLists) {
+        if (result.status === 'fulfilled') pulls.push(...result.value);
+        else pullFailures += 1;
+      }
+
+      let error = errors.length ? errors.join('；') : null;
+      if (issueFailures > 0) error = `${error ? `${error}；` : ''}${issueFailures} 个仓库的 Issue 本轮失败`;
+      if (pullFailures > 0) error = `${error ? `${error}；` : ''}${pullFailures} 个仓库的 PR 本轮失败`;
+
+      this.set({
+        username: user.login, repos, pulls, issues,
+        error,
+        lastUpdated: new Date().toISOString(),
+        loading: false,
+      });
     } catch (e) {
-      this.set({ lastError: e instanceof Error ? e.message : String(e) });
+      this.set({
+        loading: false,
+        error: e instanceof Error ? e.message : String(e),
+        lastUpdated: new Date().toISOString(),
+      });
     } finally {
       this.inflight = false;
     }

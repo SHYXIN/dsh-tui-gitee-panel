@@ -1,12 +1,14 @@
 /**
- * Gitee API v5 data layer — v0 只做令牌与环境探测，v1 取数待令牌就绪后实现。
+ * Gitee API v5 data layer — native fetch（Node 24 内置），GITEE_TOKEN 从
+ * Windows 用户级环境变量导入（reg query 回退），token 不落盘不进 config。
  *
- * 认证：GITEE_TOKEN（Windows 用户级环境变量，reg query 回退读取——与
- * cnb-panel 的 CNB_TOKEN 同套路）。Gitee v5 的 access_token 走 query 参数，
- * 属于敏感信息：只用于本插件进程内的 API 调用，不落盘、不进 config。
+ * 通路已实测：/user 200、/user/repos 200。issue/pull 的 JSON 形状按 Gitee
+ * v5 文档常见命名做防御式读取，出现偏差时改 normalize 函数即可。
  */
 
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+
+const API = 'https://gitee.com/api/v5';
 
 function run(cmd: string, args: string[], timeoutMs = 10_000): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -43,13 +45,12 @@ export async function giteeToken(): Promise<string | undefined> {
 
 let probe: boolean | null = null;
 
-/** Gitee API 可达性 + token 有效性探测（v0 一次性，失败即引导）。 */
 export async function giteeTokenValid(): Promise<boolean> {
   const token = await giteeToken();
   if (!token) return false;
   if (probe !== null) return probe;
   try {
-    const res = await fetch(`https://gitee.com/api/v5/user?access_token=${encodeURIComponent(token)}`, {
+    const res = await fetch(`${API}/user?access_token=${encodeURIComponent(token)}`, {
       signal: AbortSignal.timeout(15_000),
     });
     probe = res.ok;
@@ -57,4 +58,153 @@ export async function giteeTokenValid(): Promise<boolean> {
     probe = false;
   }
   return probe;
+}
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : '';
+}
+
+/** 带鉴权的 Gitee v5 GET，返回 data（校验 HTTP 状态）。 */
+async function giteeGet<T>(path: string, timeoutMs = 20_000): Promise<T> {
+  const token = await giteeToken();
+  if (!token) throw new Error('GITEE_TOKEN 未设置 — gitee.com → 设置 → 私人令牌');
+  const sep = path.includes('?') ? '&' : '?';
+  const res = await fetch(`${API}${path}${sep}access_token=${encodeURIComponent(token)}`, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const j = (await res.json()) as { message?: string };
+      if (j?.message) detail = `HTTP ${res.status}: ${j.message}`;
+    } catch { /* body 非 JSON 时忽略 */ }
+    throw new Error(detail);
+  }
+  return (await res.json()) as T;
+}
+
+export interface GiteeUser {
+  login: string;
+  name: string;
+}
+
+export async function fetchUserInfo(): Promise<GiteeUser> {
+  const u = await giteeGet<Record<string, unknown>>('/user');
+  return { login: str(u.login), name: str(u.name) || str(u.login) };
+}
+
+export interface GiteeRepo {
+  fullName: string;
+  visibility: '私有' | '公开';
+  openIssues: number;
+  pushedAt: string;
+  url: string;
+}
+
+/** 名下仓库（含组织），按最近推送排序。 */
+export async function fetchRepos(limit = 20): Promise<GiteeRepo[]> {
+  const capped = Math.max(1, Math.min(50, limit));
+  const list = await giteeGet<Array<Record<string, unknown>>>(
+    `/user/repos?sort=pushed&per_page=${capped}&type=all`,
+  );
+  return (list ?? [])
+    .map(r => ({
+      fullName: str(r.full_name),
+      visibility: (r.private === true ? '私有' : '公开') as '私有' | '公开',
+      openIssues: Number(r.open_issues_count) || 0,
+      pushedAt: str(r.pushed_at),
+      url: str(r.html_url),
+    }))
+    .filter(r => r.fullName !== '')
+    .sort((a, b) => (a.pushedAt < b.pushedAt ? 1 : -1));
+}
+
+export interface GiteeIssue {
+  number: number;
+  title: string;
+  url: string;
+  updatedAt: string;
+  repo: string;
+  author: string;
+}
+
+/** 仓库的 open issues。 */
+export async function fetchRepoIssues(repo: string): Promise<GiteeIssue[]> {
+  const j = await giteeGet<Array<Record<string, unknown>>>(
+    `/repos/${repo}/issues?state=open&per_page=20&sort=updated`,
+  );
+  return (j ?? [])
+    .map(it => {
+      const number = Number(it.number);
+      const title = str(it.title);
+      const url = str(it.html_url);
+      if (!Number.isFinite(number) || !title) return null;
+      const authorOf = it.user as Record<string, unknown> | undefined;
+      return {
+        number,
+        title,
+        url,
+        updatedAt: str(it.updated_at),
+        repo,
+        author: str(authorOf?.login),
+      } as GiteeIssue;
+    })
+    .filter((i): i is GiteeIssue => i !== null);
+}
+
+export interface GiteePull {
+  number: number;
+  title: string;
+  url: string;
+  updatedAt: string;
+  repo: string;
+  author: string;
+}
+
+/** 仓库的 open pulls。 */
+export async function fetchRepoPulls(repo: string): Promise<GiteePull[]> {
+  const j = await giteeGet<Array<Record<string, unknown>>>(
+    `/repos/${repo}/pulls?state=open&per_page=20&sort=updated`,
+  );
+  return (j ?? [])
+    .map(it => {
+      const number = Number(it.number);
+      const title = str(it.title);
+      const url = str(it.html_url);
+      if (!Number.isFinite(number) || !title) return null;
+      const authorOf = it.user as Record<string, unknown> | undefined;
+      return {
+        number,
+        title,
+        url,
+        updatedAt: str(it.updated_at),
+        repo,
+        author: str(authorOf?.login),
+      } as GiteePull;
+    })
+    .filter((p): p is GiteePull => p !== null);
+}
+
+export interface RemoteInfo {
+  host: string;
+  path: string;
+}
+
+/** 工作区 remote 里指向 gitee.com 的仓库 slug。 */
+export function detectGiteeRemote(cwd?: string): RemoteInfo | null {
+  try {
+    const out = execFileSync('git', ['remote', '-v'], {
+      cwd: cwd ?? process.cwd(),
+      timeout: 5_000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString();
+    for (const line of out.split('\n')) {
+      const m = line.match(/gitee\.com[/:]([^\s]+?)(?:\.git)?\s/);
+      if (m) return { host: 'gitee.com', path: m[1] };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
