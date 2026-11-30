@@ -22,7 +22,7 @@ dsh plugin --profile dsh-tui add @theshyxin/dsh-tui-gitee-panel
 
 ## 已知限制
 
-- Starred 子区仅取最近 50 个 star（单页拉取，无翻页）；Gitee v5 不提供星标时间，行内 `+Nd` 锚定仓库最近推送而非星标时间。
+- Starred 子区上限 50 个 star；Gitee v5 API 对部分账号不返回 star 列表（web 可见但 API 为 0），此时插件自动改读 web 端公开的 star 列表页兜底；Gitee 无星标时间，行内 `+Nd` 锚定仓库最近推送而非星标时间。
 - 任何写操作不做（只读）。
 
 ## License

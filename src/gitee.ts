@@ -119,26 +119,89 @@ export async function fetchRepos(limit = 20): Promise<GiteeRepo[]> {
     .sort((a, b) => (a.pushedAt < b.pushedAt ? 1 : -1));
 }
 
+/** star 列表 web 页上的 UI 专属路径段——不可能是星标仓库。 */
+const STAR_UI_JUNK_OWNERS = ['language', 'explore', 'login', 'signup', 'oauth', 'terms', 'about_us', 'help',
+  'enterprises', 'gists', 'events', 'notifications', 'static', 'search', 'my', 'dashboard', 'profile',
+  'settings', 'admin', 'apidoc', 'api', 'site', 'assets', 'gitee'];
+const STAR_OWN_PAGE_REPOS = ['starred', 'watched', 'followers', 'following', 'projects', 'collections',
+  'skills', 'collection_endorses', 'stared_projects', 'gists'];
+
+/** 从 /{login}/starred 服务端渲染 HTML 里解析 owner/repo 清单（防御式，解析不出就空）。 */
+export function parseStarredHtml(html: string, login: string): string[] {
+  const names = new Set<string>();
+  for (const m of html.matchAll(/href="\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)"/g)) {
+    const [owner, repo] = m[1].split('/');
+    if (STAR_UI_JUNK_OWNERS.includes(owner.toLowerCase())) continue;
+    if (owner.toLowerCase() === login.toLowerCase() && STAR_OWN_PAGE_REPOS.includes(repo.toLowerCase())) continue;
+    names.add(m[1]);
+  }
+  return [...names];
+}
+
 /**
- * 账号 star 过的仓库。Gitee v5 不返回星标时间，排序退化为 pushed_at
- * 倒序（与仓库速览同锚点）；公开路由 /users/{user}/starred 不存在（404），
- * 只能拉自己的 /user/starred。
+ * 账号 star 过的仓库。实测（2026-11-30）：v5 REST `/user/starred` 与
+ * `/users/{login}/starred` 对部分账号恒返回空（web 个人页 Stars 计 23、API
+ * 返回 0——官方数据源分裂），所以先走 API 快路径，得到 0 时兜底抓 web 的
+ * /{login}/starred 服务端渲染列表（公开页面，无需 token），再用 /repos/{full}
+ * 补详情（前 30 个，超出仅名称行）。Gitee 不提供星标时间，按 pushed_at 倒序。
  */
 export async function fetchStarred(limit = 50): Promise<GiteeRepo[]> {
   const capped = Math.max(1, Math.min(50, limit));
-  const list = await giteeGet<Array<Record<string, unknown>>>(
-    `/user/starred?per_page=${capped}`,
+
+  let names: string[] = [];
+  try {
+    const list = await giteeGet<Array<Record<string, unknown>>>(`/user/starred?per_page=${capped}`);
+    names = (Array.isArray(list) ? list : [])
+      .map(r => str(r.full_name))
+      .filter(n => n !== '' && n.includes('/'));
+  } catch { /* API 失败时走 web 兜底 */ }
+
+  if (names.length === 0) {
+    try {
+      const { login } = await fetchUserInfo();
+      const maxPages = Math.min(5, Math.ceil(capped / 10) + 1);
+      for (let page = 1; page <= maxPages && names.length < capped; page++) {
+        const res = await fetch(`https://gitee.com/${login}/starred?page=${page}`, {
+          headers: {
+            'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) dsh-tui-gitee-panel',
+            accept: 'text/html',
+          },
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!res.ok) break;
+        const fresh = parseStarredHtml(await res.text(), login).filter(n => !names.includes(n));
+        if (fresh.length === 0) break;
+        names.push(...fresh.slice(0, capped - names.length));
+      }
+    } catch { /* 兜底也失败就交给空列表（fail-open） */ }
+  }
+
+  const hydrate = names.slice(0, Math.min(30, names.length));
+  const details = await Promise.allSettled(
+    hydrate.map(n => giteeGet<Record<string, unknown>>(`/repos/${n}`)),
   );
-  return (Array.isArray(list) ? list : [])
-    .map(r => ({
-      fullName: str(r.full_name),
+  const rows: GiteeRepo[] = [];
+  for (const d of details) {
+    if (d.status !== 'fulfilled') continue;
+    const r = d.value;
+    const fullName = str(r.full_name) || str(r.path_with_namespace);
+    if (fullName === '') continue;
+    rows.push({
+      fullName,
       visibility: (r.private === true ? '私有' : '公开') as '私有' | '公开',
       openIssues: Number(r.open_issues_count) || 0,
       pushedAt: str(r.pushed_at),
-      url: str(r.html_url),
-    }))
-    .filter(r => r.fullName !== '' && r.url !== '')
-    .sort((a, b) => (a.pushedAt < b.pushedAt ? 1 : -1));
+      // Gitee 的 html_url 可能带 .git 后缀，浏览器直开会 404，剥掉
+      url: (str(r.html_url) || `https://gitee.com/${fullName}`).replace(/\.git$/i, ''),
+    });
+  }
+  const hydratedNames = new Set(rows.map(r => r.fullName));
+  for (const n of names) {
+    if (!hydratedNames.has(n)) {
+      rows.push({ fullName: n, visibility: '公开', openIssues: 0, pushedAt: '', url: `https://gitee.com/${n}` });
+    }
+  }
+  return rows.sort((a, b) => (a.pushedAt < b.pushedAt ? 1 : -1));
 }
 
 export interface GiteeIssue {

@@ -41,5 +41,6 @@ Gitee 的 Issue / PR 收件侧栏面板：数据通路走 **Gitee API v5 + GITEE
 
 ## 增量共识（2026-11-30）
 
-- **Starred 子区（v1.1.0）**：仓库速览段内新增 starred 行组——`GET /api/v5/user/starred`（实测 200；公开路由 `/users/{user}/starred` 在 Gitee v5 不存在，只能拉自己的），行首 `★`（dimColor），紧随自有仓库之后；与自有仓库共用 `fold.repo`（无新折叠键、`1`-`3` 键位不变）、`f` 过滤、`(+n)` 变化标记与段窗口，段标题计 `仓库 N ★M`。
-- **与 gh-panel 的差异**：Gitee v5 不返回星标时间，Starred 行按 `pushed_at` 倒序、`+Nd` 锚定仓库活跃度（gh-panel 锚 starredAt）。已知限制：单页 `per_page≤50`，无翻页。
+- **Starred 子区（v1.1.0）**：仓库速览段内新增 starred 行组——行首 `★`（dimColor），紧随自有仓库之后；与自有仓库共用 `fold.repo`（无新折叠键、`1`-`3` 键位不变）、`f` 过滤、`(+n)` 变化标记与段窗口，段标题计 `仓库 N ★M`。
+- **数据源修正（v1.1.1）**：实测 v5 REST `/user/starred` 与 `/users/{login}/starred` 对部分账号**恒返回空**（web 个人页 Stars 计 23、API 返回 0——官方数据源分裂，`sort` 仅接受 `full_name` 等白名单值、`/user/collections` GET 405、`stared_projects` 系路由 404）。故 fetchStarred 先走 API 快路径，得到 0 时兜底抓 web 的 `/{login}/starred` 服务端渲染列表（公开页面、无需 token、防御式解析 `parseStarredHtml`），再用 `/repos/{full}` 补详情（前 30 个，超出仅名称行）。
+- **与 gh-panel 的差异**：Gitee v5 不返回星标时间，Starred 行按 `pushed_at` 倒序、`+Nd` 锚定仓库活跃度（gh-panel 锚 starredAt）。已知限制：上限 50 个（web 兜底最多翻 5 页），无翻页配置。
