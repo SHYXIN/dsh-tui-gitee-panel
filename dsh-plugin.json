@@ -3,7 +3,7 @@
   "manifestVersion": "0.15",
   "id": "gitee-panel",
   "name": "Gitee panel",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "facets": {
     "host": {
       "entry": "lib/types/index.js",
