@@ -5,4 +5,4 @@
 #
 - insert:
     - id: gitee-panel
-      name: 'dsh-tui-gitee-panel'
+      name: '@theshyxin/dsh-tui-gitee-panel'
