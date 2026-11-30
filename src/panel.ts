@@ -1,5 +1,6 @@
 /**
  * Gitee panel — 三段窗口化：Issue / PR / 仓库速览（Gitee v5 数据）。
+ * 仓库速览段内含 Starred 子区（行首 ★，Gitee 无星标时间，按 pushed_at 排序）。
  * 与 gh/cnb 面板统一交互：分段滚动折叠、URL 锚定选择、变化标记、
  * R 手刷无轮询、语义色板。渲染永不抛异常。
  */
@@ -16,10 +17,11 @@ export interface PanelDeps {
 
 interface Row {
   url: string | null;
-  kind: 'issue' | 'pr' | 'repo';
+  kind: 'issue' | 'pr' | 'repo' | 'starred';
   issue?: GiteeIssue;
   pull?: GiteePull;
   repo?: GiteeRepo;
+  starred?: GiteeRepo;
 }
 
 function relativeDays(updatedAt: string): number {
@@ -41,11 +43,14 @@ function buildAllRows(snap: Snapshot, filterText: string): Row[] {
   for (const r of snap.repos) {
     if (match(r.fullName)) rows.push({ url: r.url, kind: 'repo', repo: r });
   }
+  for (const s of snap.starred) {
+    if (match(s.fullName)) rows.push({ url: s.url, kind: 'starred', starred: s });
+  }
   return rows;
 }
 
 function rowKey(row: Row): string {
-  const at = row.issue?.updatedAt ?? row.pull?.updatedAt ?? row.repo?.pushedAt ?? '';
+  const at = row.issue?.updatedAt ?? row.pull?.updatedAt ?? row.repo?.pushedAt ?? row.starred?.pushedAt ?? '';
   return `${row.url ?? ''}|${at}`;
 }
 
@@ -90,13 +95,15 @@ export function createPanel(deps: PanelDeps) {
     const issueRows = rows.filter(r => r.kind === 'issue');
     const prRows = rows.filter(r => r.kind === 'pr');
     const repoRows = rows.filter(r => r.kind === 'repo');
+    const starRows = rows.filter(r => r.kind === 'starred');
+    const repoAll = [...repoRows, ...starRows];
     const filterNoMatch = ftext !== '' && rows.length === 0;
 
     const fold = snap.fold;
     const sections: Array<{ key: keyof FoldState; rows: Row[] }> = [
       { key: 'issue', rows: issueRows },
       { key: 'pr', rows: prRows },
-      { key: 'repo', rows: repoRows },
+      { key: 'repo', rows: repoAll },
     ];
     const visibleSections: Array<{ key: keyof FoldState; rows: Row[]; visOffset: number }> = [];
     let vacc = 0;
@@ -406,23 +413,26 @@ export function createPanel(deps: PanelDeps) {
     // 仓库速览
     {
       const folded = fold.repo;
-      const repoNew = newCountOf(repoRows);
+      const repoNew = newCountOf(repoAll);
       children.push(sectionHead('repo', folded, [
-        h(Text, { bold: true }, `${folded ? '▶' : '▼'} 仓库 ${repoRows.length}`),
-        ...(folded ? [] : [h(Text, { key: 'range', dimColor: true }, rangeHint(repoRows.length, repoWin.from, repoWin.from + showOf.repo, showOf.repo))]),
-        ...(empty2(repoRows.length) ? [h(Text, { key: 'empty', dimColor: true }, ' （空）')] : []),
+        h(Text, { bold: true }, `${folded ? '▶' : '▼'} 仓库 ${repoRows.length}${starRows.length > 0 ? ` ★${starRows.length}` : ''}`),
+        ...(repoNew > 0 ? [h(Text, { key: 'new', color: SEM.isNew }, ` (+${repoNew})`)] : []),
+        ...(folded ? [] : [h(Text, { key: 'range', dimColor: true }, rangeHint(repoAll.length, repoWin.from, repoWin.from + showOf.repo, showOf.repo))]),
+        ...(empty2(repoAll.length) ? [h(Text, { key: 'empty', dimColor: true }, ' （空）')] : []),
       ]));
       if (!folded) {
         const base = issueRows.length + prRows.length;
         for (let i = 0; i < repoWin.rows.length; i++) {
           const row = repoWin.rows[i];
           const abs = base + repoWin.from + i;
-          const r = row.repo!;
+          const isStar = row.kind === 'starred';
+          const r = isStar ? row.starred! : row.repo!;
           const isSelected = focused && abs === selected;
           const rowColor = isSelected ? SEM.selected : undefined;
           const days = relativeDays(r.pushedAt);
           children.push(rowLine(abs, row, () =>
-            h(Box, { key: `rp-${abs}`, width: Math.max(8, width - 4), flexShrink: 1, overflow: 'hidden' }, [
+            h(Box, { key: `${isStar ? 'st' : 'rp'}-${abs}`, width: Math.max(8, width - 4), flexShrink: 1, overflow: 'hidden' }, [
+              ...(isStar ? [h(Text, { key: 'star', dimColor: true }, '★ ')] : []),
               h(Text, { key: 'name', color: rowColor }, r.fullName),
               h(Text, { key: 'info', dimColor: true }, ` · ${r.visibility}${days >= 1 ? ` · +${days}d` : ''} · I ${r.openIssues} ↗`),
             ]),

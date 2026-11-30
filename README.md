@@ -1,8 +1,29 @@
 # dsh-tui-gitee-panel
 
-Gitee 的 Issue / PR 收件侧栏面板（v0 接入引导态）。复用 [dsh-tui-gh-panel](https://github.com/SHYXIN/dsh-tui-gh-panel) 骨架，数据通路走 Gitee API v5 + GITEE_TOKEN。
+Gitee 的 Issue / PR 收件侧栏面板。复用 [dsh-tui-gh-panel](https://github.com/SHYXIN/dsh-tui-gh-panel) 骨架，数据通路走 Gitee API v5 + GITEE_TOKEN（用户级环境变量，reg query 回退导入，token 不进 config 不落盘）。
 
-**状态**：v0 接入引导态——令牌就绪后切 v1 取数。规格与接入 checklist 见 [DESIGN.md](./DESIGN.md)。
+## 面板内容
+
+- **Issue / PR**：对名下有存货的仓库逐仓拉 open issues / pulls（每仓一次调用，R-only 下无压力）。
+- **仓库速览**：名下仓库（按最近推送排序，行尾可见性 / `+Nd` / 未决 issue 数）+ **Starred 子区**——你 star 过的仓库（行首 `★`，Gitee v5 无星标时间，按 pushed_at 倒序）。
+- **交互**（与 gh/cnb 面板一致）：分段滚动折叠、URL 锚定选择、变化标记 `•` / `(+n)`、`f` 过滤、`R` 手刷无轮询。
+- 键位：`1`/`2`/`3` 折叠 Issue / PR / 仓库段，`a` 全收全开，`f` 过滤，`Enter` 打开，`R` 刷新。
+
+## 要求
+
+- dsh-TUI（`ctx.tuiPanels` 接缝）
+- GITEE_TOKEN：gitee.com → 设置 → 私人令牌（勾 `projects`、`issues`、`notes`），`setx GITEE_TOKEN "<令牌>"` 后重启 dsh-tui
+
+## 安装
+
+```sh
+dsh plugin --profile dsh-tui add @theshyxin/dsh-tui-gitee-panel
+```
+
+## 已知限制
+
+- Starred 子区仅取最近 50 个 star（单页拉取，无翻页）；Gitee v5 不提供星标时间，行内 `+Nd` 锚定仓库最近推送而非星标时间。
+- 任何写操作不做（只读）。
 
 ## License
 

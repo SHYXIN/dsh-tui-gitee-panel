@@ -1,6 +1,6 @@
 {
   "name": "@theshyxin/dsh-tui-gitee-panel",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Gitee Issue/PR side panel for dsh-TUI. Powered by Gitee API v5 with GITEE_TOKEN from the user environment - v0 scaffold pending token setup.",
   "repository": {
     "type": "git",

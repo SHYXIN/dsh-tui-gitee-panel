@@ -4,7 +4,7 @@
  */
 
 import {
-  detectGiteeRemote, fetchRepoIssues, fetchRepoPulls, fetchRepos, fetchUserInfo, giteeTokenValid,
+  detectGiteeRemote, fetchRepoIssues, fetchRepoPulls, fetchRepos, fetchStarred, fetchUserInfo, giteeTokenValid,
   type GiteeIssue, type GiteePull, type GiteeRepo,
 } from './gitee.js';
 
@@ -17,6 +17,7 @@ export interface FoldState {
 export interface Snapshot {
   username: string | null;
   repos: GiteeRepo[];
+  starred: GiteeRepo[];
   pulls: GiteePull[];
   issues: GiteeIssue[];
   fold: FoldState;
@@ -31,7 +32,7 @@ export interface StoreConfig {
 }
 
 const EMPTY: Snapshot = {
-  username: null, repos: [], pulls: [], issues: [],
+  username: null, repos: [], starred: [], pulls: [], issues: [],
   fold: { issue: false, pr: false, repo: false },
   lastUpdated: null, loading: false, error: null,
 };
@@ -98,12 +99,13 @@ export class GiteeStore {
       }
 
       const limit = typeof this.config.limit === 'number' ? this.config.limit : 20;
-      const [user, repos] = await Promise.all([
+      const [user, repos, starred] = await Promise.all([
         import('./gitee.js').then(m => m.fetchUserInfo()),
         fetchRepos(20).catch(e => {
           errors.push(`仓库列表失败：${e instanceof Error ? e.message : String(e)}`);
           return [] as GiteeRepo[];
         }),
+        fetchStarred(50).catch(() => [] as GiteeRepo[]),
       ]);
 
       // Issue / PR：只对有存货的仓库逐仓拉取（每仓一次调用，R-only 下无压力）
@@ -130,7 +132,7 @@ export class GiteeStore {
       if (pullFailures > 0) error = `${error ? `${error}；` : ''}${pullFailures} 个仓库的 PR 本轮失败`;
 
       this.set({
-        username: user.login, repos, pulls, issues,
+        username: user.login, repos, starred, pulls, issues,
         error,
         lastUpdated: new Date().toISOString(),
         loading: false,

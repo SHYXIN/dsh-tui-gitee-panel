@@ -119,6 +119,28 @@ export async function fetchRepos(limit = 20): Promise<GiteeRepo[]> {
     .sort((a, b) => (a.pushedAt < b.pushedAt ? 1 : -1));
 }
 
+/**
+ * 账号 star 过的仓库。Gitee v5 不返回星标时间，排序退化为 pushed_at
+ * 倒序（与仓库速览同锚点）；公开路由 /users/{user}/starred 不存在（404），
+ * 只能拉自己的 /user/starred。
+ */
+export async function fetchStarred(limit = 50): Promise<GiteeRepo[]> {
+  const capped = Math.max(1, Math.min(50, limit));
+  const list = await giteeGet<Array<Record<string, unknown>>>(
+    `/user/starred?per_page=${capped}`,
+  );
+  return (Array.isArray(list) ? list : [])
+    .map(r => ({
+      fullName: str(r.full_name),
+      visibility: (r.private === true ? '私有' : '公开') as '私有' | '公开',
+      openIssues: Number(r.open_issues_count) || 0,
+      pushedAt: str(r.pushed_at),
+      url: str(r.html_url),
+    }))
+    .filter(r => r.fullName !== '' && r.url !== '')
+    .sort((a, b) => (a.pushedAt < b.pushedAt ? 1 : -1));
+}
+
 export interface GiteeIssue {
   number: number;
   title: string;

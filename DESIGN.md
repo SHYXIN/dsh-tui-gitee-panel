@@ -38,3 +38,8 @@ Gitee 的 Issue / PR 收件侧栏面板：数据通路走 **Gitee API v5 + GITEE
 
 - 可构建骨架：manifest + Config + 注册接缝（declarative inject）+ 引导态面板（token 存在性/API 有效性/工作区 remote 三项状态 + checklist）
 - GITEE_TOKEN 探测与 API 有效性验证已实现（giteeTokenValid）
+
+## 增量共识（2026-11-30）
+
+- **Starred 子区（v1.1.0）**：仓库速览段内新增 starred 行组——`GET /api/v5/user/starred`（实测 200；公开路由 `/users/{user}/starred` 在 Gitee v5 不存在，只能拉自己的），行首 `★`（dimColor），紧随自有仓库之后；与自有仓库共用 `fold.repo`（无新折叠键、`1`-`3` 键位不变）、`f` 过滤、`(+n)` 变化标记与段窗口，段标题计 `仓库 N ★M`。
+- **与 gh-panel 的差异**：Gitee v5 不返回星标时间，Starred 行按 `pushed_at` 倒序、`+Nd` 锚定仓库活跃度（gh-panel 锚 starredAt）。已知限制：单页 `per_page≤50`，无翻页。
