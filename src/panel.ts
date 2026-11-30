@@ -261,8 +261,10 @@ export function createPanel(deps: PanelDeps) {
         if (event.input === 'a' || event.input === 'A') {
           event.preventDefault();
           const f = store.getSnapshot().fold;
-          if (f.issue && f.pr && f.repo) store.collapseAll();
-          else store.expandAll();
+          const allFolded = f.issue && f.pr && f.repo;
+          // 语义：还有展开的段 → 全部折叠；全部已折叠 → 全部展开
+          if (allFolded) store.expandAll();
+          else store.collapseAll();
           return;
         }
         if (event.input === 'f' || event.input === 'F') {

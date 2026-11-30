@@ -2,6 +2,8 @@
 
 Gitee 的 Issue / PR 收件侧栏面板。复用 [dsh-tui-gh-panel](https://github.com/SHYXIN/dsh-tui-gh-panel) 骨架，数据通路走 Gitee API v5 + GITEE_TOKEN（用户级环境变量，reg query 回退导入，token 不进 config 不落盘）。
 
+[dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI) · 一个为 dsh-TUI 生态打造的插件
+
 ## 面板内容
 
 - **Issue / PR**：对名下有存货的仓库逐仓拉 open issues / pulls（每仓一次调用，R-only 下无压力）。
